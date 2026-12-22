@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#f3f1ea">
+<title>Xe dò line</title>
+<style>
+:root{--bg:#f3f1ea;--ink:#17191c;--soft:#5d6168;--line:#cfcabd;--key:#fffdf7;--auto:#0b6e4f;--manual:#1f4fbf;--stop:#c62121;--warn:#8a5a00}
+*{box-sizing:border-box;margin:0;-webkit-tap-highlight-color:transparent;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--ink);font:500 16px/1.35 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;touch-action:manipulation}
+button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
+button:focus-visible{outline:3px solid var(--manual);outline-offset:2px}
+main{height:100%;max-width:520px;margin:auto;display:flex;flex-direction:column;gap:14px;padding:calc(env(safe-area-inset-top) + 12px) 16px calc(env(safe-area-inset-bottom) + 14px)}
+header{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:44px}
+#state{font-size:21px;font-weight:700;line-height:1.2}
+#hint{color:var(--soft);font-size:14px}
+#connect{flex:none;min-height:44px;padding:0 18px;border-radius:10px;background:var(--ink);color:#fff;font-weight:650}
+#connect.on{background:none;border:1.5px solid var(--line);color:var(--ink)}
+.modes{display:grid;grid-template-columns:1fr 1fr;border:2px solid var(--ink);border-radius:14px;overflow:hidden}
+.modes button{min-height:66px;font-size:18px;font-weight:700}
+.modes button+button{border-left:2px solid var(--ink)}
+#auto[aria-pressed=true]{background:var(--auto);color:#fff}
+#manual[aria-pressed=true]{background:var(--manual);color:#fff}
+.pad{flex:1;min-height:0;display:grid;grid-template:repeat(3,1fr)/repeat(3,1fr);gap:10px;touch-action:none;max-height:380px}
+.pad button{background:var(--key);border:1.5px solid var(--line);border-radius:16px;touch-action:none;display:grid;place-items:center}
+.pad svg{width:38px;height:38px;fill:currentColor;pointer-events:none}
+.pad .held{background:var(--manual);border-color:var(--manual);color:#fff}
+#up{grid-area:1/2}#left{grid-area:2/1}#right{grid-area:2/3}#down{grid-area:3/2}
+.row{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.row>span{color:var(--soft);font-size:15px;flex:none}
+.seg{display:flex;gap:6px}
+.seg button{min-width:44px;min-height:44px;padding:0 10px;border-radius:10px;background:var(--key);border:1.5px solid var(--line);font-weight:650}
+.seg [aria-pressed=true]{background:var(--ink);border-color:var(--ink);color:#fff}
+#stop{min-height:70px;border-radius:14px;background:var(--stop);color:#fff;font-size:22px;font-weight:800}
+#stop:active{background:#971414}
+button:disabled{opacity:.38}
+@media (max-width:350px){.seg{gap:4px}.seg button{min-width:36px;padding:0 6px}.modes button{font-size:16px}}
+#state.err{color:var(--stop)}#state.busy{color:var(--warn)}
+@media (orientation:landscape) and (max-height:520px){
+ main{max-width:none;display:grid;grid-template:auto auto 1fr auto auto/1fr 1fr;column-gap:20px;row-gap:8px}
+ header{grid-column:1/-1}.modes{grid-area:2/1}.modes button{min-height:52px}
+ .pad{grid-area:2/2/6/3;max-height:none}#speedRow{grid-area:4/1}#headRow{grid-area:5/1}#stop{grid-area:3/1;min-height:56px}
+}
+</style>
+</head>
+<body>
+<main>
+ <header>
+  <div><div id="state" role="status">Chưa kết nối</div><div id="hint">Bật pin xe rồi bấm Kết nối</div></div>
+  <button id="connect">Kết nối</button>
+ </header>
+ <div class="modes">
+  <button id="auto" aria-pressed="false">Tự động dò line</button>
+  <button id="manual" aria-pressed="false">Điều khiển tay</button>
+ </div>
+ <div class="pad">
+  <button id="up" data-c="F" aria-label="Tiến"><svg viewBox="0 0 24 24"><path d="M12 4 21 18H3z"/></svg></button>
+  <button id="left" data-c="L" aria-label="Xoay trái"><svg viewBox="0 0 24 24"><path d="M4 12 18 3v18z"/></svg></button>
+  <button id="right" data-c="R" aria-label="Xoay phải"><svg viewBox="0 0 24 24"><path d="M20 12 6 21V3z"/></svg></button>
+  <button id="down" data-c="B" aria-label="Lùi"><svg viewBox="0 0 24 24"><path d="M12 20 3 6h18z"/></svg></button>
+ </div>
+ <div class="row" id="speedRow"><span>Tốc độ lái</span><div class="seg" id="speed"></div></div>
+ <div class="row" id="headRow"><span>Đầu siêu âm</span><div class="seg" id="head"><button data-c="q">Trái</button><button data-c="c">Giữa</button><button data-c="e">Phải</button></div></div>
+ <button id="stop">DỪNG</button>
+</main>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const SERVICE = '0000ffe0-0000-1000-8000-00805f9b34fb';
+const HEARTBEAT_MS = 150;   // xe tự dừng nếu 400 ms không nhận lệnh lái
+const STATES = {
+  M: ['Điều khiển tay', 'Giữ nút mũi tên để chạy'],
+  W: ['Đang chờ vạch', 'Đặt mắt giữa lên vạch'],
+  L: ['Đang dò line', 'Bấm Điều khiển tay để lấy lại lái'],
+  V: ['Đang né vật cản', 'Xe sẽ tự quay về vạch'],
+  E: ['Xe báo lỗi', 'Kiểm tra bánh và vật cản, rồi bấm Tự động']
+};
+let device, writer, linked = false, connecting = false, carState = '', held = '', level = 3;
+let queue = [], writing = false, lastDrive = 0, rx = '';
+
+function show(title, hint, cls = '') { $('state').textContent = title; $('hint').textContent = hint; $('state').className = cls; }
+function render() {
+  const manual = linked && carState === 'M';
+  $('connect').textContent = linked ? 'Ngắt' : connecting ? 'Đang nối' : 'Kết nối';
+  $('connect').className = linked ? 'on' : '';
+  $('connect').disabled = connecting;
+  for (const id of ['auto', 'manual', 'stop']) $(id).disabled = !linked;
+  document.querySelectorAll('.pad button,.seg button').forEach(b => b.disabled = !manual);
+  $('auto').setAttribute('aria-pressed', linked && !!carState && !manual);
+  $('manual').setAttribute('aria-pressed', manual);
+  document.querySelectorAll('.pad button').forEach(b => b.classList.toggle('held', b.dataset.c === held));
+  document.querySelectorAll('#speed button').forEach(b => b.setAttribute('aria-pressed', +b.textContent === level));
+  if (linked) { const s = STATES[carState] || ['Đã kết nối', 'Đang hỏi trạng thái xe']; show(s[0], s[1], carState === 'E' ? 'err' : ''); }
+}
+
+// BLE chỉ cho ghi từng lệnh một. Lệnh quan trọng xếp hàng, lệnh lái luôn dùng giá trị mới nhất.
+function send(c, urgent) { if (!linked) return; if (urgent) queue = []; queue.push(c); pump(); }
+async function pump() {
+  if (writing) return;
+  writing = true;
+  try {
+    while (linked) {
+      let c = queue.shift();
+      if (!c && held && Date.now() - lastDrive >= HEARTBEAT_MS) c = held;
+      if (!c) break;
+      if (c === held) lastDrive = Date.now();
+      const data = new TextEncoder().encode('<' + c + '>');
+      if (writer.properties.writeWithoutResponse && writer.writeValueWithoutResponse) await writer.writeValueWithoutResponse(data);
+      else await writer.writeValue(data);
+    }
+  } catch (e) {
+    console.warn('BLE write', e);
+    if (device && device.gatt.connected) device.gatt.disconnect(); else lost();
+  } finally { writing = false; }
+}
+setInterval(() => { if (held || queue.length) pump(); }, 40);
+setInterval(() => { if (linked && !held) send('?'); }, 2000);
+
+function onData(e) {
+  rx = (rx + new TextDecoder().decode(e.target.value)).slice(-40);
+  const all = [...rx.matchAll(/<(.)>/g)];
+  if (!all.length) return;
+  const m = all[all.length - 1];
+  rx = rx.slice(m.index + 3);
+  if (!STATES[m[1]] || m[1] === carState) return;
+  carState = m[1];
+  if (carState !== 'M') held = '';
+  render();
+}
+function lost() {
+  if (!linked && !connecting) return;
+  linked = connecting = false; held = ''; carState = ''; queue = []; rx = ''; writer = null;
+  render(); show('Mất kết nối', 'Bấm Kết nối để nối lại', 'err');
+}
+async function connect() {
+  if (linked) { device.gatt.disconnect(); return; }
+  if (!navigator.bluetooth) { show('Chưa dùng được Bluetooth', 'Trên iPhone, mở trang này bằng app Bluefy', 'err'); return; }
+  connecting = true; render(); show('Đang kết nối', 'Chọn module của xe, ví dụ HMSoft', 'busy');
+  try {
+    // Nhiều bản HM-10 clone không quảng bá FFE0 nên hiện tất cả thiết bị để chọn.
+    const picked = await navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: [SERVICE] });
+    if (picked !== device) { device = picked; device.addEventListener('gattserverdisconnected', lost); }
+    const server = await device.gatt.connect();
+    const chars = await (await server.getPrimaryService(SERVICE)).getCharacteristics();
+    writer = chars.find(c => c.properties.writeWithoutResponse) || chars.find(c => c.properties.write);
+    const reader = chars.find(c => c.properties.notify);
+    if (!writer) throw new Error('Module không có kênh gửi lệnh');
+    if (reader) { reader.removeEventListener('characteristicvaluechanged', onData); reader.addEventListener('characteristicvaluechanged', onData); await reader.startNotifications(); }
+    linked = true; connecting = false; carState = ''; queue = []; render();
+    send(String(level)); send('?');
+    if (navigator.wakeLock) navigator.wakeLock.request('screen').catch(() => {});
+  } catch (e) {
+    connecting = false; linked = false; render();
+    if (device && device.gatt && device.gatt.connected) device.gatt.disconnect();
+    const cancelled = e.name === 'NotFoundError' && !/service/i.test(e.message);
+    show(cancelled ? 'Chưa kết nối' : 'Kết nối không được', cancelled ? 'Bạn chưa chọn thiết bị nào' : 'Tắt bật pin xe rồi thử lại. ' + (e.message || ''), cancelled ? '' : 'err');
+  }
+}
+function release() { if (!held) return; held = ''; send('0', true); render(); }
+
+$('connect').onclick = connect;
+$('auto').onclick = () => { held = ''; send('A', true); };
+$('manual').onclick = () => { held = ''; send('M', true); };
+$('stop').addEventListener('pointerdown', () => { held = ''; send('S', true); render(); });
+document.querySelectorAll('.pad button').forEach(b => {
+  b.addEventListener('pointerdown', e => { e.preventDefault(); if (b.disabled) return; try { b.setPointerCapture(e.pointerId); } catch (_) {} held = b.dataset.c; lastDrive = 0; render(); pump(); });
+  for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) b.addEventListener(ev, () => { if (held === b.dataset.c) release(); });
+});
+for (let i = 1; i <= 5; i++) { const b = document.createElement('button'); b.textContent = i; b.onclick = () => { level = i; send(String(i)); render(); }; $('speed').append(b); }
+document.querySelectorAll('#head button').forEach(b => b.onclick = () => send(b.dataset.c));
+document.addEventListener('contextmenu', e => e.preventDefault());
+document.addEventListener('visibilitychange', () => { if (document.hidden) release(); });
+addEventListener('blur', release);
+render();
+</script>
+</body>
+</html>
